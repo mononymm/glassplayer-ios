@@ -128,12 +128,24 @@ struct PlayerScreen: View {
         .onChange(of: player.position) { _, _ in updateUpNext() }
         .onChange(of: player.ended) { _, ended in
             guard ended else { return }
-            if let next = nextItem, !upNextDismissed, upNextAuto {
+            guard !upNextDismissed, upNextAuto, request.plexItem?.isEpisode == true else {
+                showControls(autoHide: false)
+                return
+            }
+            if let next = nextItem {
                 // The episode just finished: go straight on.
                 withAnimation(.easeOut(duration: 0.2)) { upNext = nil }
                 play(next)
             } else {
-                showControls(autoHide: false)
+                // The next episode wasn't found when this one started (a slow or failed request):
+                // look again now rather than stopping.
+                let current = request.plexItem?.ratingKey
+                Task { @MainActor in
+                    if queue.isEmpty { await loadQueue() }
+                    let next = await nextEpisode()
+                    guard request.plexItem?.ratingKey == current, player.ended else { return }
+                    if let next { play(next) } else { showControls(autoHide: false) }
+                }
             }
         }
     }
@@ -597,9 +609,15 @@ struct PlayerScreen: View {
 
     /// The current season's episodes (or nothing for movies and local files).
     private func loadQueue() async {
-        guard let item = request.plexItem, item.isEpisode, let server = request.server,
-              let season = item.parentRatingKey else { queue = []; return }
-        queue = (try? await plex.api.children(server, of: season)) ?? []
+        guard var item = request.plexItem, item.isEpisode, let server = request.server else { queue = []; return }
+        if item.parentRatingKey == nil, let full = try? await plex.api.metadata(server, item.ratingKey) { item = full }
+        guard let season = item.parentRatingKey else { queue = []; return }
+        var list: [PlexItem] = []
+        for attempt in 0..<2 {   // one retry: a dropped request here meant no auto-play for the whole episode
+            if let got = try? await plex.api.children(server, of: season) { list = got; break }
+            if attempt == 0 { try? await Task.sleep(for: .seconds(2)) }
+        }
+        queue = list
     }
 
     // MARK: - up next (auto-play the next episode)
@@ -618,16 +636,21 @@ struct PlayerScreen: View {
     /// The episode after this one: next in the season, or the first of the next season.
     /// Episodes that live in the same file are skipped, so a grouped file doesn't replay.
     private func nextEpisode() async -> PlexItem? {
-        guard let item = request.plexItem, item.isEpisode, let server = request.server else { return nil }
+        guard var item = request.plexItem, item.isEpisode, let server = request.server else { return nil }
+        if item.parentRatingKey == nil || item.grandparentRatingKey == nil,
+           let full = try? await plex.api.metadata(server, item.ratingKey) { item = full }
         let file = currentFile(item)
         if let i = queue.firstIndex(where: { $0.ratingKey == item.ratingKey }),
            let next = queue[(i + 1)...].first(where: { file == nil || $0.filePath != file }) {
             return next
         }
         guard let show = item.grandparentRatingKey, let season = item.parentRatingKey else { return nil }
-        let seasons = (try? await plex.api.children(server, of: show)) ?? []
-        guard let si = seasons.firstIndex(where: { $0.ratingKey == season }), si + 1 < seasons.count else { return nil }
-        return ((try? await plex.api.children(server, of: seasons[si + 1].ratingKey)) ?? []).first
+        // the season with the next number (Specials, season 0, aren't played through)
+        let seasons = ((try? await plex.api.children(server, of: show)) ?? []).filter { ($0.index ?? 0) > 0 }
+        let cur = seasons.first(where: { $0.ratingKey == season })?.index ?? item.parentIndex ?? 0
+        guard let nextSeason = seasons.filter({ ($0.index ?? 0) > cur }).min(by: { ($0.index ?? 0) < ($1.index ?? 0) })
+        else { return nil }
+        return ((try? await plex.api.children(server, of: nextSeason.ratingKey)) ?? []).first
     }
 
     /// Finds the next episode and where its card should appear (credits, or the last 20 s).
