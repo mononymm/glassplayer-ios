@@ -49,6 +49,11 @@ struct PlayerScreen: View {
     /// Where the "Up next" card appears: Plex's credits marker, or the last 20 s.
     @State private var upNextAt: Double?
     @State private var upNextDismissed = false
+    /// The card tucks itself away a few seconds after appearing (or when closed with its X) and then
+    /// only shows along with the rest of the controls. Auto-play still happens either way.
+    @State private var upNextTucked = false
+    @State private var upNextClosedWithControls = false
+    @State private var upNextTuckTask: Task<Void, Never>?
     @AppStorage("upNextSeconds") private var upNextSeconds = 0
     @AppStorage("upNextAuto") private var upNextAuto = true
     @State private var showPlaylist = false
@@ -89,7 +94,7 @@ struct PlayerScreen: View {
                     .transition(.opacity)
             }
 
-            if let next = upNext {
+            if let next = upNext, !upNextTucked || (controlsVisible && !upNextClosedWithControls) {
                 upNextCard(next)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -104,6 +109,7 @@ struct PlayerScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.22), value: controlsVisible)
+        .onChange(of: controlsVisible) { _, visible in if !visible { upNextClosedWithControls = false } }
         .animation(.spring(duration: 0.35), value: showPlaylist)
         .statusBarHidden(!controlsVisible)
         .persistentSystemOverlays(.hidden)
@@ -685,7 +691,17 @@ struct PlayerScreen: View {
         let left = player.duration - player.position
         if player.position >= start && left > 0 {
             upNextCount = max(1, Int((left / max(0.1, speed)).rounded(.up)))
-            if upNext == nil { withAnimation(.spring(duration: 0.35)) { upNext = next } }
+            if upNext == nil {
+                upNextTucked = false
+                upNextClosedWithControls = false
+                withAnimation(.spring(duration: 0.35)) { upNext = next }
+                upNextTuckTask?.cancel()
+                upNextTuckTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(6))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.25)) { upNextTucked = true }
+                }
+            }
         } else if upNext != nil {
             withAnimation(.easeOut(duration: 0.2)) { upNext = nil }
         }
@@ -706,7 +722,26 @@ struct PlayerScreen: View {
         HStack {
             Spacer()
             VStack(alignment: .leading, spacing: 10) {
-                Text("Up next in \(upNextCount)").font(.caption.weight(.bold)).foregroundStyle(Theme.accent).monospacedDigit()
+                HStack {
+                    Text("Up next in \(upNextCount)").font(.caption.weight(.bold)).foregroundStyle(Theme.accent).monospacedDigit()
+                    Spacer()
+                    // hides the card only; the next episode still plays
+                    Button {
+                        upNextTuckTask?.cancel()
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            upNextTucked = true
+                            upNextClosedWithControls = controlsVisible
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Hide")
+                }
                 HStack(spacing: 12) {
                     PosterImage(url: plex.imageURL(next.thumb, width: 200, height: 112), corner: 10)
                         .frame(width: 120, height: 68)
