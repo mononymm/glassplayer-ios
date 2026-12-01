@@ -217,6 +217,9 @@ final class MPVPlayer: ObservableObject {
         DispatchQueue.main.async {
             self.loaded = false
             self.ended = false
+            self.duration = 0
+            self.chapterCount = 0
+            self.chapterTimes = []
             self.buffering = true
             self.position = start
         }
@@ -428,6 +431,9 @@ final class MPVPlayer: ObservableObject {
                 self.mediaInfo = info
             }
             refreshTracks()
+            // the chapter count is watched for changes, so an episode with the same number of chapters
+            // as the last one wouldn't update the marks on the scrub bar: read them for every file
+            refreshChapters()
         case MPV_EVENT_END_FILE:
             if let raw = event.data {
                 let end = raw.assumingMemoryBound(to: mpv_event_end_file.self).pointee
@@ -487,14 +493,18 @@ final class MPVPlayer: ObservableObject {
             let v = str().flatMap { Int($0) }
             DispatchQueue.main.async { self.sid = v }
         case .chapters:
-            let n = getInt("chapter-list/count") ?? 0
-            let times = (0..<n).compactMap { getDouble("chapter-list/\($0)/time") }
-            DispatchQueue.main.async {
-                self.chapterCount = n
-                self.chapterTimes = times
-            }
+            refreshChapters()
         case .idle:
             break
+        }
+    }
+
+    private func refreshChapters() {
+        let n = getInt("chapter-list/count") ?? 0
+        let times = (0..<n).compactMap { getDouble("chapter-list/\($0)/time") }
+        DispatchQueue.main.async {
+            self.chapterCount = n
+            self.chapterTimes = times
         }
     }
 
