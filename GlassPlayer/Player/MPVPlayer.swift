@@ -190,7 +190,7 @@ final class MPVPlayer: ObservableObject {
 
         if let url = pendingURL {
             pendingURL = nil
-            load(url, start: pendingStart)
+            load(url, start: pendingStart, pick: pick)   // keep Plex's track choice for this first file
         }
     }
 
