@@ -2,7 +2,7 @@ import SwiftUI
 
 enum Theme {
     static let accent = Color(red: 0xF0 / 255, green: 0x30 / 255, blue: 0x2C / 255)
-    static let background = Color(red: 0x0E / 255, green: 0x0F / 255, blue: 0x13 / 255)
+    static let background = Color.black   // AMOLED: true black, like the TV app
     static let tint = Color(red: 0x14 / 255, green: 0x16 / 255, blue: 0x1C / 255)
     static let secondaryText = Color.white.opacity(0.6)
 }

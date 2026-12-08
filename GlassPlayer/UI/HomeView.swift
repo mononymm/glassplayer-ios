@@ -4,24 +4,32 @@ import UniformTypeIdentifiers
 enum Route: Hashable {
     case show(PlexItem)
     case section(PlexSection)
+    /// A show opened on one season (rating key of the season).
+    case season(PlexItem, String)
 }
 
 struct HomeView: View {
     @EnvironmentObject var plex: PlexStore
     var play: (PlayRequest) -> Void
 
-    @State private var path = NavigationPath()
+    @StateObject private var nav = Nav()
     @State private var query = ""
     @State private var results: [PlexItem] = []
     @State private var searchTask: Task<Void, Never>?
-    @State private var importing = false
-    @State private var settings = false
     @State private var localFiles: [URL] = []
-    @State private var starting: String?
-    @State private var editing = false
+    private var starting: String? { nav.starting }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        ZStack {
+            stack
+            SideBar()
+        }
+        .environmentObject(nav)
+        .onAppear { nav.play = play; nav.plex = plex }
+    }
+
+    private var stack: some View {
+        NavigationStack(path: $nav.path) {
             ZStack {
                 Backdrop()
                 ScrollView {
@@ -50,34 +58,25 @@ struct HomeView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
+            .onAppear { nav.current = "" }
             .onChange(of: query) { _, q in runSearch(q) }
             .toolbar {
-                // top left: jump to any library
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Section("Libraries") {
-                            ForEach(plex.orderedSections) { sec in
-                                Button { path.append(Route.section(sec)) } label: {
-                                    Label(sec.title, systemImage: sec.type == "movie" ? "film" : "tv")
-                                }
-                            }
-                        }
-                        Divider()
-                        Button { importing = true } label: { Label("Open a file", systemImage: "folder") }
-                        Button { editing = true } label: { Label("Edit home", systemImage: "list.bullet.indent") }
-                        Button { settings = true } label: { Label("Settings", systemImage: "gearshape") }
-                    } label: {
-                        Label("Libraries", systemImage: "line.3.horizontal")
-                            .labelStyle(.titleAndIcon)
-                            .font(.subheadline.weight(.semibold))
+                // top left: the logo opens the side bar (libraries, settings, search)
+                ToolbarItem(placement: .topBarLeading) { LogoButton() }
+                    .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .topBarTrailing) {
+                    if nav.searching || !query.isEmpty {
+                        CompactSearchField(text: $query, autofocus: true) { nav.searching = false }
+                    } else {
+                        RoundIconButton(systemImage: "magnifyingglass", label: "Search") { nav.searching = true }
                     }
                 }
-                // top right: a compact search field
-                ToolbarItem(placement: .topBarTrailing) { CompactSearchField(text: $query) }
+                .sharedBackgroundVisibility(.hidden)
             }
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .show(let item): ShowView(show: item, play: play)
+                case .season(let item, let season): ShowView(show: item, play: play, initialSeason: season)
                 case .section(let s): SectionView(section: s, play: play)
                 }
             }
@@ -86,9 +85,8 @@ struct HomeView: View {
             localFiles = LocalFiles.documents()
             if plex.continueWatching.isEmpty { await plex.refreshHome() }
         }
-        .sheet(isPresented: $settings) { SettingsView().environmentObject(plex) }
-        .sheet(isPresented: $editing) { EditHomeView().environmentObject(plex) }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .video, .audiovisualContent, .data]) { result in
+        .sheet(isPresented: $nav.settings) { SettingsView().environmentObject(plex) }
+        .fileImporter(isPresented: $nav.importing, allowedContentTypes: [.movie, .video, .audiovisualContent, .data]) { result in
             if case .success(let url) = result { play(LocalFiles.request(for: url)) }
         }
     }
@@ -115,7 +113,7 @@ struct HomeView: View {
                     ForEach(plex.continueWatching) { item in
                         WideCard(item: item, busy: starting == item.ratingKey)
                             .onTapGesture { start(item) }
-                            .contextMenu { itemMenu(item) }
+                            .contextMenu { ItemMenu(item: item) }
                     }
                 }
                 .padding(.horizontal)
@@ -133,7 +131,7 @@ struct HomeView: View {
                         ForEach(items) { item in
                             PosterCard(item: item, width: 124)
                                 .onTapGesture { open(item) }
-                                .contextMenu { itemMenu(item) }
+                                .contextMenu { ItemMenu(item: item) }
                         }
                     }
                     .padding(.horizontal)
@@ -176,21 +174,6 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder private func itemMenu(_ item: PlexItem) -> some View {
-        if !item.isShowLike {
-            Button { start(item) } label: { Label("Play", systemImage: "play.fill") }
-            Button { start(item, fromStart: true) } label: { Label("Play from beginning", systemImage: "arrow.counterclockwise") }
-        }
-        if item.isEpisode, let show = item.grandparentRatingKey {
-            Button { openShow(ratingKey: show, title: item.grandparentTitle ?? "") } label: {
-                Label("Go to show", systemImage: "tv")
-            }
-        }
-        Button { Task { await plex.setWatched(item, !item.watched) } } label: {
-            Label(item.watched ? "Mark unwatched" : "Mark watched", systemImage: item.watched ? "eye.slash" : "eye")
-        }
-    }
-
     // MARK: actions
 
     private var heroItems: [PlexItem] {
@@ -201,30 +184,19 @@ struct HomeView: View {
 
     private func details(_ item: PlexItem) {
         if item.isEpisode, let show = item.grandparentRatingKey { openShow(ratingKey: show, title: item.grandparentTitle ?? "") }
-        else if item.type == "show" { path.append(Route.show(item)) }
+        else if item.type == "show" { nav.path.append(Route.show(item)) }
         else { start(item) }
     }
 
     private func open(_ item: PlexItem) {
-        if item.type == "show" { path.append(Route.show(item)) }
-        else if item.type == "season", let show = item.parentRatingKey { openShow(ratingKey: show, title: item.parentTitle ?? "") }
+        if item.type == "show" { nav.path.append(Route.show(item)) }
+        else if item.type == "season", let show = item.parentRatingKey { nav.openSeason(show: show, season: item.ratingKey) }
         else { start(item) }
     }
 
-    private func openShow(ratingKey: String, title: String) {
-        Task {
-            guard let s = plex.server, let show = try? await plex.api.metadata(s, ratingKey) else { return }
-            path.append(Route.show(show))
-        }
-    }
+    private func openShow(ratingKey: String, title: String) { nav.openShow(ratingKey) }
 
-    private func start(_ item: PlexItem, fromStart: Bool = false) {
-        starting = item.ratingKey
-        Task {
-            defer { starting = nil }
-            if let req = await plex.playRequest(for: item, fromStart: fromStart) { play(req) }
-        }
-    }
+    private func start(_ item: PlexItem, fromStart: Bool = false) { nav.start(item, fromStart: fromStart) }
 
     private func runSearch(_ q: String) {
         searchTask?.cancel()
@@ -409,6 +381,8 @@ struct EditHomeView: View {
 struct CompactSearchField: View {
     @Binding var text: String
     var prompt = "Search"
+    var autofocus = false
+    var close: (() -> Void)? = nil
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -423,8 +397,8 @@ struct CompactSearchField: View {
                 .submitLabel(.search)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-            if !text.isEmpty {
-                Button { text = ""; focused = false } label: {
+            if !text.isEmpty || close != nil {
+                Button { text = ""; focused = false; close?() } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.secondaryText)
                 }
                 .buttonStyle(.plain)
@@ -434,6 +408,7 @@ struct CompactSearchField: View {
         .frame(width: focused || !text.isEmpty ? 220 : 150, height: 34)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
+        .onAppear { if autofocus { focused = true } }
         .animation(.spring(duration: 0.3), value: focused)
     }
 }

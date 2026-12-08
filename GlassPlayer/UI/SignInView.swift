@@ -91,12 +91,8 @@ struct SignInView: View {
 /// Dark backdrop with a faint red glow, so the glass has something to refract.
 struct Backdrop: View {
     var body: some View {
-        ZStack {
-            Theme.background
-            RadialGradient(colors: [Theme.accent.opacity(0.28), .clear], center: .topLeading, startRadius: 10, endRadius: 520)
-            RadialGradient(colors: [Color.blue.opacity(0.12), .clear], center: .bottomTrailing, startRadius: 10, endRadius: 600)
-        }
-        .ignoresSafeArea()
+        // True black behind everything (AMOLED), as on the TV.
+        Color.black.ignoresSafeArea()
     }
 }
 

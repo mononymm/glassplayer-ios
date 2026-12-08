@@ -267,6 +267,12 @@ final class PlexAPI {
         _ = try? await request(url, token: s.token, timeout: 10)
     }
 
+    /// Takes an item off Continue watching (Plex keeps its progress).
+    func removeFromContinueWatching(_ s: PlexServer, ratingKey: String) async {
+        guard let url = URL(string: s.uri + "/actions/removeFromContinueWatching?ratingKey=\(ratingKey)") else { return }
+        _ = try? await request(url, method: "PUT", token: s.token, timeout: 10)
+    }
+
     func unscrobble(_ s: PlexServer, ratingKey: String) async {
         guard let url = URL(string: s.uri + "/:/unscrobble?key=\(ratingKey)&identifier=com.plexapp.plugins.library") else { return }
         _ = try? await request(url, token: s.token, timeout: 10)

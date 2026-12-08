@@ -4,6 +4,8 @@ struct ShowView: View {
     @EnvironmentObject var plex: PlexStore
     let show: PlexItem
     var play: (PlayRequest) -> Void
+    /// Open on this season (rating key) instead of the first unfinished one.
+    var initialSeason: String? = nil
 
     @State private var seasons: [PlexItem] = []
     @State private var season: PlexItem?
@@ -22,18 +24,7 @@ struct ShowView: View {
                         ForEach(episodes) { ep in
                             EpisodeRow(item: ep, busy: starting == ep.ratingKey)
                                 .onTapGesture { start(ep) }
-                                .contextMenu {
-                                    Button { start(ep) } label: { Label("Play", systemImage: "play.fill") }
-                                    Button { start(ep, fromStart: true) } label: { Label("Play from beginning", systemImage: "arrow.counterclockwise") }
-                                    Button {
-                                        Task {
-                                            await plex.setWatched(ep, !ep.watched)
-                                            await loadEpisodes()
-                                        }
-                                    } label: {
-                                        Label(ep.watched ? "Mark unwatched" : "Mark watched", systemImage: ep.watched ? "eye.slash" : "eye")
-                                    }
-                                }
+                                .contextMenu { ItemMenu(item: ep) { await load() } }
                         }
                     }
                     .padding(.horizontal)
@@ -109,6 +100,7 @@ struct ShowView: View {
                         }
                         .buttonStyle(.glass)
                         .tint(selected ? Theme.accent : nil)
+                        .contextMenu { ItemMenu(item: s) { await load() } }
                     }
                 }
                 .padding(.horizontal)
@@ -124,9 +116,14 @@ struct ShowView: View {
     private func load() async {
         guard let s = plex.server else { return }
         seasons = (try? await plex.api.children(s, of: show.ratingKey)) ?? []
+        if let initialSeason, season == nil {
+            season = seasons.first(where: { $0.ratingKey == initialSeason })
+        }
         if season == nil {
             // Open on the first season that isn't fully watched.
             season = seasons.first(where: { !$0.watched && ($0.index ?? 1) > 0 }) ?? seasons.first
+        } else if let cur = season {
+            season = seasons.first(where: { $0.ratingKey == cur.ratingKey }) ?? cur   // fresh watched state
         }
         await loadEpisodes()
     }
@@ -232,44 +229,96 @@ struct SectionView: View {
         sortsJSON = String(data: (try? JSONEncoder().encode(d)) ?? Data("{}".utf8), encoding: .utf8) ?? "{}"
     }
 
+    @EnvironmentObject var nav: Nav
+    @State private var searching = false
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
     var body: some View {
-        ZStack {
+        let shown = sort.apply(filtered)
+        ZStack(alignment: .trailing) {
             Backdrop()
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 14)], spacing: 18) {
-                    ForEach(sort.apply(filtered)) { item in
-                        if item.type == "show" {
-                            NavigationLink(value: Route.show(item)) { PosterCard(item: item, width: nil) }
-                                .buttonStyle(.plain)
-                        } else {
-                            PosterCard(item: item, width: nil)
-                                .onTapGesture {
-                                    Task { if let r = await plex.playRequest(for: item) { play(r) } }
-                                }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        header(count: shown.count)
+                        LazyVGrid(columns: columns, spacing: 18) {
+                            ForEach(shown) { item in
+                                card(item).id(item.ratingKey)
+                            }
                         }
                     }
+                    .padding(.leading, 16)
+                    .padding(.trailing, sort == .title ? 30 : 16)
+                    .padding(.bottom, 24)
                 }
-                .padding()
+                .overlay(alignment: .trailing) {
+                    if sort == .title && query.isEmpty && shown.count > 30 {
+                        AZIndex(available: Set(shown.map { AZIndex.letter(for: $0.title) })) { l in
+                            if let first = shown.first(where: { AZIndex.letter(for: $0.title) >= l }) {
+                                proxy.scrollTo(first.ratingKey, anchor: .top)
+                            }
+                        }
+                        .padding(.vertical, 70)
+                        .padding(.trailing, 2)
+                    }
+                }
             }
-            if loading { ProgressView().tint(.white).controlSize(.large) }
+            if loading { ProgressView().tint(.white).controlSize(.large).frame(maxWidth: .infinity) }
         }
         .navigationTitle(section.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)   // the logo's side bar is the way around
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) { LogoButton() }
+                .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
-                CompactSearchField(text: $query, prompt: "Search \(section.title)")
+                if searching || !query.isEmpty {
+                    CompactSearchField(text: $query, prompt: "Search \(section.title)", autofocus: true) { searching = false }
+                } else {
+                    RoundIconButton(systemImage: "magnifyingglass", label: "Search") { searching = true }
+                }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("Sort by", selection: Binding(get: { sort }, set: { setSort($0) })) {
-                        ForEach(LibrarySort.allCases) { Text($0.label).tag($0) }
-                    }
-                } label: { Image(systemName: "arrow.up.arrow.down") }
-            }
+            .sharedBackgroundVisibility(.hidden)
         }
+        .onAppear { nav.current = section.key }
         .task {
             guard let s = plex.server else { return }
             items = (try? await plex.api.all(s, section: section.key)) ?? []
             loading = false
         }
+    }
+
+    private func header(count: Int) -> some View {
+        HStack(spacing: 10) {
+            Menu {
+                Picker("Sort by", selection: Binding(get: { sort }, set: { setSort($0) })) {
+                    ForEach(LibrarySort.allCases) { Text($0.label).tag($0) }
+                }
+            } label: { PillLabel(text: "Sort: \(sort.label)", chevron: true) }
+            .buttonStyle(.plain)
+            Text("\(count) \(section.type == "movie" ? "titles" : "shows")")
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.45))
+            Spacer()
+        }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder private func card(_ item: PlexItem) -> some View {
+        if item.type == "show" {
+            NavigationLink(value: Route.show(item)) { PosterCard(item: item, width: nil) }
+                .buttonStyle(.plain)
+                .contextMenu { ItemMenu(item: item) { await reload() } }
+        } else {
+            PosterCard(item: item, width: nil)
+                .onTapGesture { nav.start(item) }
+                .contextMenu { ItemMenu(item: item) { await reload() } }
+        }
+    }
+
+    private func reload() async {
+        guard let s = plex.server else { return }
+        items = (try? await plex.api.all(s, section: section.key)) ?? items
     }
 }

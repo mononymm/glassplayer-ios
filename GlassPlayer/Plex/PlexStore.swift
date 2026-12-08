@@ -279,4 +279,35 @@ final class PlexStore: ObservableObject {
         else { await api.unscrobble(server, ratingKey: item.ratingKey) }
         await refreshHome()
     }
+
+    /// Marks a whole show or season (or any item) by its rating key.
+    func setWatched(ratingKey: String, _ watched: Bool) async {
+        guard let server else { return }
+        if watched { await api.scrobble(server, ratingKey: ratingKey) }
+        else { await api.unscrobble(server, ratingKey: ratingKey) }
+        await refreshHome()
+    }
+
+    func removeFromContinueWatching(_ item: PlexItem) async {
+        guard let server else { return }
+        continueWatching.removeAll { $0.ratingKey == item.ratingKey }
+        await api.removeFromContinueWatching(server, ratingKey: item.ratingKey)
+        await refreshHome()
+    }
+
+    /// Moves a library one place up or down in the user's order.
+    func moveSection(_ key: String, by delta: Int) {
+        var keys = sortedSections.map(\.key)
+        guard let i = keys.firstIndex(of: key) else { return }
+        let j = i + delta
+        guard j >= 0, j < keys.count else { return }
+        keys.swapAt(i, j)
+        saveSectionOrder(keys, hidden: hiddenSections)
+    }
+
+    func toggleHidden(_ key: String) {
+        var h = hiddenSections
+        if h.contains(key) { h.remove(key) } else { h.insert(key) }
+        saveSectionOrder(sortedSections.map(\.key), hidden: h)
+    }
 }
