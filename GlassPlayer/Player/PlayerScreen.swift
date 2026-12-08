@@ -117,7 +117,7 @@ struct PlayerScreen: View {
         .onAppear {
             Orientation.lock(.landscape)
             UIApplication.shared.isIdleTimerDisabled = true
-            player.load(request.url, start: request.start)
+            player.load(request.url, start: request.start, pick: trackPick(request.plexItem))
             player.setNowPlaying(title: request.title, subtitle: request.subtitle)
             scheduleHide()
             startReporting()
@@ -561,6 +561,23 @@ struct PlayerScreen: View {
 
     // MARK: - Plex progress
 
+    /// The audio and subtitle tracks Plex picks for this file and account, so the phone plays
+    /// what the other Plex apps would (the choice made in any of them, or the account's settings).
+    private func trackPick(_ item: PlexItem?) -> MPVPlayer.TrackPick? {
+        guard let part = item?.media.first?.parts.first, !part.streams.isEmpty else { return nil }
+        var p = MPVPlayer.TrackPick()
+        p.audio = part.streams.first(where: { $0.streamType == 2 && $0.selected })?.index
+        let subs = part.streams.filter { $0.streamType == 3 }
+        if let s = subs.first(where: { $0.selected }) {
+            if let n = s.index, s.key == nil { p.sub = .embedded(n) }
+            else if let key = s.key, let server = request.server,
+                    let url = plex.api.streamURL(server, partKey: key) { p.sub = .sidecar(url) }
+        } else if !subs.isEmpty {
+            p.sub = .off
+        }
+        return p
+    }
+
     private func startReporting() {
         reportTask?.cancel()
         reportTask = Task { @MainActor in
@@ -793,7 +810,7 @@ struct PlayerScreen: View {
             showPlaylist = false
             upNext = nil
             nextItem = nil
-            player.load(url, start: start)
+            player.load(url, start: start, pick: trackPick(full))
             player.setNowPlaying(title: request.title, subtitle: request.subtitle)
             showControls()
             if seasonChanged { await loadQueue() }

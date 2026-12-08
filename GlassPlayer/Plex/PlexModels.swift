@@ -25,13 +25,35 @@ struct PlexPart: Decodable, Hashable {
     let key: String?
     let file: String?
     let size: Int?
+    let streams: [PlexStream]
 
-    enum CodingKeys: String, CodingKey { case key, file, size }
+    enum CodingKeys: String, CodingKey { case key, file, size, streams = "Stream" }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         key = c.flexString(.key)
         file = c.flexString(.file)
         size = c.flexInt(.size)
+        streams = (try? c.decodeIfPresent([PlexStream].self, forKey: .streams)) ?? []
+    }
+}
+
+/// One audio / subtitle / video stream of a file. `selected` is the track Plex picks for this
+/// account: the one chosen in any Plex app, otherwise from the account's language settings.
+struct PlexStream: Decodable, Hashable {
+    let streamType: Int        // 1 video, 2 audio, 3 subtitles
+    let index: Int?            // stream number inside the file (missing for sidecar subtitles)
+    let selected: Bool
+    let key: String?           // sidecar subtitles: where to fetch them
+    let codec: String?
+
+    enum CodingKeys: String, CodingKey { case streamType, index, selected, key, codec }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        streamType = c.flexInt(.streamType) ?? 0
+        index = c.flexInt(.index)
+        selected = c.flexBool(.selected) ?? false
+        key = c.flexString(.key)
+        codec = c.flexString(.codec)
     }
 }
 

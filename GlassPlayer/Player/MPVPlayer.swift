@@ -208,7 +208,16 @@ final class MPVPlayer: ObservableObject {
 
     // MARK: control
 
-    func load(_ url: URL, start: Double = 0) {
+    /// Audio and subtitles to turn on when the next file opens (what Plex has picked).
+    struct TrackPick {
+        enum Sub { case leave, off, embedded(Int), sidecar(URL) }
+        var audio: Int?       // stream index in the file
+        var sub: Sub = .leave
+    }
+    private var pick: TrackPick?
+
+    func load(_ url: URL, start: Double = 0, pick: TrackPick? = nil) {
+        self.pick = pick
         guard mpv != nil else {
             pendingURL = url
             pendingStart = start
@@ -430,6 +439,7 @@ final class MPVPlayer: ObservableObject {
                 self.buffering = false
                 self.mediaInfo = info
             }
+            applyPick()
             refreshTracks()
             // the chapter count is watched for changes, so an episode with the same number of chapters
             // as the last one wouldn't update the marks on the scrub bar: read them for every file
@@ -505,6 +515,29 @@ final class MPVPlayer: ObservableObject {
         DispatchQueue.main.async {
             self.chapterCount = n
             self.chapterTimes = times
+        }
+    }
+
+    /// Follows Plex: its audio track, and its subtitle track (or none) for this account.
+    private func applyPick() {
+        guard let p = pick else { return }
+        pick = nil
+        let count = getInt("track-list/count") ?? 0
+        func track(_ type: String, ffIndex: Int) -> Int? {
+            for i in 0..<count {
+                let q = "track-list/\(i)/"
+                guard getString(q + "type") == type, getString(q + "external") != "yes",
+                      getInt(q + "ff-index") == ffIndex else { continue }
+                return getInt(q + "id")
+            }
+            return nil
+        }
+        if let a = p.audio, let id = track("audio", ffIndex: a) { setProperty("aid", String(id)) }
+        switch p.sub {
+        case .leave: break
+        case .off: setProperty("sid", "no")
+        case .embedded(let n): if let id = track("sub", ffIndex: n) { setProperty("sid", String(id)) }
+        case .sidecar(let url): command(["sub-add", url.absoluteString, "select"])
         }
     }
 
