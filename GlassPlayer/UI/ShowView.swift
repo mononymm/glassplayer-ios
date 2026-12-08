@@ -95,11 +95,15 @@ struct ShowView: View {
                             season = s
                             Task { await loadEpisodes() }
                         } label: {
-                            Text(s.title).font(.subheadline.weight(selected ? .bold : .medium))
-                                .padding(.horizontal, 4)
+                            // TV style: the chosen season is a solid white pill, the rest outlined
+                            Text(s.title).font(.subheadline.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? Color.black : .white.opacity(0.8))
+                                .padding(.horizontal, 16)
+                                .frame(height: 34)
+                                .background(Capsule().fill(selected ? Color.white.opacity(0.95) : .white.opacity(0.04)))
+                                .overlay(Capsule().strokeBorder(.white.opacity(selected ? 0 : 0.16), lineWidth: 1))
                         }
-                        .buttonStyle(.glass)
-                        .tint(selected ? Theme.accent : nil)
+                        .buttonStyle(.plain)
                         .contextMenu { ItemMenu(item: s) { await load() } }
                     }
                 }

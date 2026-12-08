@@ -59,10 +59,11 @@ struct ProgressLine: View {
 /// Small check badge for watched items.
 struct WatchedBadge: View {
     var body: some View {
+        // solid red circle with a white check, as on the TV
         Image(systemName: "checkmark")
-            .font(.caption2.weight(.bold))
+            .font(.system(size: 9, weight: .heavy))
             .foregroundStyle(.white)
-            .padding(6)
-            .glassEffect(.regular.tint(Theme.accent.opacity(0.7)), in: .circle)
+            .frame(width: 20, height: 20)
+            .background(Circle().fill(Theme.accent))
     }
 }
