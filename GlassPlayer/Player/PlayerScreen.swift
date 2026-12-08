@@ -40,6 +40,9 @@ struct PlayerScreen: View {
     @State private var flash: (side: ScreenSide, text: String)?
     @State private var flashTask: Task<Void, Never>?
     @State private var holdMode: ScreenSide?
+    /// The "2×" badge shows when a hold starts and tucks away after 2 s; 2× keeps going until you let go.
+    @State private var holdBadgeVisible = false
+    @State private var holdBadgeTask: Task<Void, Never>?
     @State private var reportTask: Task<Void, Never>?
     @State private var queue: [PlexItem] = []
     @State private var upNext: PlexItem?
@@ -470,7 +473,7 @@ struct PlayerScreen: View {
     }
 
     @ViewBuilder private var holdBadge: some View {
-        if let holdMode {
+        if holdMode != nil, holdBadgeVisible {
             VStack {
                 Label("2×", systemImage: "forward.fill")
                     .font(.system(size: 15, weight: .bold))
@@ -534,13 +537,20 @@ struct PlayerScreen: View {
 
     /// Holding anywhere on the screen plays at 2× until you let go (no rewind on the left).
     private func holdBegan(_ side: ScreenSide) {
-        withAnimation(.spring(duration: 0.25)) { holdMode = side }
+        withAnimation(.spring(duration: 0.25)) { holdMode = side; holdBadgeVisible = true }
         player.setProperty("speed", "2")
+        holdBadgeTask?.cancel()
+        holdBadgeTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) { holdBadgeVisible = false }
+        }
     }
 
     private func holdEnded() {
         guard holdMode != nil else { return }
-        withAnimation(.easeOut(duration: 0.2)) { holdMode = nil }
+        holdBadgeTask?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) { holdMode = nil; holdBadgeVisible = false }
         player.setProperty("speed", String(speed))
     }
 
