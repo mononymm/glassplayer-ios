@@ -213,7 +213,10 @@ final class MPVPlayer: ObservableObject {
         enum Sub { case leave, off, embedded(Int), sidecar(URL) }
         var audio: Int?       // stream index in the file
         var sub: Sub = .leave
+        var note = ""         // what Plex sent, for the diagnostic line in the track menus
     }
+    /// One line saying what Plex asked for and what was turned on (shown at the top of the track menus).
+    @Published var pickReport = ""
     private var pick: TrackPick?
 
     func load(_ url: URL, start: Double = 0, pick: TrackPick? = nil) {
@@ -520,7 +523,10 @@ final class MPVPlayer: ObservableObject {
 
     /// Follows Plex: its audio track, and its subtitle track (or none) for this account.
     private func applyPick() {
-        guard let p = pick else { return }
+        guard let p = pick else {
+            DispatchQueue.main.async { self.pickReport = "Plex: no track choice was passed in" }
+            return
+        }
         pick = nil
         let count = getInt("track-list/count") ?? 0
         func track(_ type: String, ffIndex: Int) -> Int? {
@@ -532,13 +538,26 @@ final class MPVPlayer: ObservableObject {
             }
             return nil
         }
-        if let a = p.audio, let id = track("audio", ffIndex: a) { setProperty("aid", String(id)) }
+        var report = "Plex: " + p.note
+        if let a = p.audio {
+            if let id = track("audio", ffIndex: a) { setProperty("aid", String(id)); report += " → audio \(id)" }
+            else { report += " → audio #\(a) not found" }
+        }
         switch p.sub {
         case .leave: break
-        case .off: setProperty("sid", "no")
-        case .embedded(let n): if let id = track("sub", ffIndex: n) { setProperty("sid", String(id)) }
-        case .sidecar(let url): command(["sub-add", url.absoluteString, "select"])
+        case .off: setProperty("sid", "no"); report += ", subs off"
+        case .embedded(let n):
+            if let id = track("sub", ffIndex: n) { setProperty("sid", String(id)); report += ", subs \(id)" }
+            else {
+                let seen = (0..<count).compactMap { i -> String? in
+                    getString("track-list/\(i)/type") == "sub" ? "\(getInt("track-list/\(i)/ff-index") ?? -1)" : nil
+                }
+                report += ", subs #\(n) not found (have \(seen.joined(separator: " ")))"
+            }
+        case .sidecar(let url): command(["sub-add", url.absoluteString, "select"]); report += ", sidecar subs"
         }
+        let r = report
+        DispatchQueue.main.async { self.pickReport = r }
     }
 
     private func refreshTracks() {
