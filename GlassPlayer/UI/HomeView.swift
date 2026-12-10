@@ -238,11 +238,11 @@ struct PosterCard: View {
                 .aspectRatio(2 / 3, contentMode: .fit)
                 .frame(width: width)
                 .overlay(alignment: .topTrailing) {
-                    if item.watched { WatchedBadge().padding(6) }
+                    if plex.isWatched(item) { WatchedBadge().padding(6) }
                     else if let u = unwatchedCount { CountBadge(n: u).padding(6) }
                 }
                 .overlay(alignment: .bottom) {
-                    if let p = item.progress { ProgressLine(value: p).padding(8) }
+                    if let p = plex.progress(item) { ProgressLine(value: p).padding(8) }
                 }
             Text(item.displayTitle).font(.footnote.weight(.semibold)).lineLimit(1)
             if let sub = item.displaySubtitle {
@@ -307,7 +307,7 @@ struct WideCard: View {
                     if busy { ProgressView().tint(.white) }
                 }
                 .overlay(alignment: .bottom) {
-                    if let p = item.progress { ProgressLine(value: p).padding(10) }
+                    if let p = plex.progress(item) { ProgressLine(value: p).padding(10) }
                 }
             Text(item.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
             if let sub = item.displaySubtitle {

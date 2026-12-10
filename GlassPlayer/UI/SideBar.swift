@@ -257,9 +257,9 @@ struct ItemMenu: View {
 
     @ViewBuilder private var playButtons: some View {
         Button { nav.start(item) } label: {
-            Label(item.progress != nil ? "Resume" : "Play", systemImage: "play.fill")
+            Label(plex.progress(item) != nil ? "Resume" : "Play", systemImage: "play.fill")
         }
-        if item.progress != nil {
+        if plex.progress(item) != nil {
             Button { nav.start(item, fromStart: true) } label: { Label("Play from the start", systemImage: "arrow.counterclockwise") }
         }
     }
@@ -267,14 +267,14 @@ struct ItemMenu: View {
     @ViewBuilder private var movie: some View {
         playButtons
         Divider()
-        mark(item.ratingKey, !item.watched, item.watched ? "Mark as unwatched" : "Mark as watched")
+        mark(item.ratingKey, !watched, watched ? "Mark as unwatched" : "Mark as watched")
         removeButton
     }
 
     @ViewBuilder private var episode: some View {
         playButtons
         Divider()
-        mark(item.ratingKey, !item.watched, item.watched ? "Mark episode as unwatched" : "Mark episode as watched")
+        mark(item.ratingKey, !watched, watched ? "Mark episode as unwatched" : "Mark episode as watched")
         if let season = item.parentRatingKey {
             mark(season, true, "Mark \(seasonName) as watched")
         }
@@ -314,6 +314,8 @@ struct ItemMenu: View {
         }
     }
 
+    private var watched: Bool { plex.isWatched(item) }
+
     private var seasonName: String {
         if let n = item.parentIndex { return n == 0 ? "Specials" : "season \(n)" }
         return item.parentTitle?.lowercased() ?? "season"
@@ -321,7 +323,7 @@ struct ItemMenu: View {
 
     private func mark(_ key: String, _ watched: Bool, _ title: String) -> some View {
         Button {
-            Task { await plex.setWatched(ratingKey: key, watched); await changed() }
+            plex.setWatched(ratingKey: key, watched, reload: changed)
         } label: {
             Label(title, systemImage: watched ? "checkmark.circle" : "circle.dashed")
         }

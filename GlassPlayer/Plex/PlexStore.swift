@@ -273,21 +273,48 @@ final class PlexStore: ObservableObject {
                            start: start, plexItem: full, server: server)
     }
 
-    func setWatched(_ item: PlexItem, _ watched: Bool) async {
-        guard let server else { return }
-        if watched { await api.scrobble(server, ratingKey: item.ratingKey) }
-        else { await api.unscrobble(server, ratingKey: item.ratingKey) }
-        await refreshHome()
+    // MARK: watched / unwatched
+
+    /// A watched mark the screen shows before Plex has answered. `seq` orders marks, so the latest
+    /// one wins when a show and one of its episodes are both marked.
+    private struct PendingMark { let watched: Bool; let seq: Int }
+    @Published private var pendingMarks: [String: PendingMark] = [:]
+    private var markSeq = 0
+    private var markQueue: Task<Void, Never>?
+
+    private func pendingMark(for item: PlexItem) -> PendingMark? {
+        [item.ratingKey, item.parentRatingKey, item.grandparentRatingKey]
+            .compactMap { $0.flatMap { pendingMarks[$0] } }
+            .max { $0.seq < $1.seq }
     }
 
-    /// Marks a whole show or season (or any item) by its rating key.
-    /// Plex marks every episode under a show or season with this one call. Home refreshes in the
-    /// background afterwards, so the page that asked can redraw as soon as Plex has answered.
-    func setWatched(ratingKey: String, _ watched: Bool) async {
+    /// Watched as the screen should show it: a pending mark, else what Plex last said.
+    func isWatched(_ item: PlexItem) -> Bool { pendingMark(for: item)?.watched ?? item.watched }
+
+    /// Progress as the screen should show it (marking either way clears it, as Plex does).
+    func progress(_ item: PlexItem) -> Double? { pendingMark(for: item) == nil ? item.progress : nil }
+
+    /// Marks an item, or a whole season or show, watched or unwatched. The screen changes at once;
+    /// Plex is told in the background, one mark at a time in the order asked. If Plex refuses, the
+    /// mark is taken back off the screen. `reload` refreshes the page that asked, once Plex has it.
+    func setWatched(ratingKey: String, _ watched: Bool, reload: @escaping () async -> Void = {}) {
         guard let server else { return }
-        if watched { await api.scrobble(server, ratingKey: ratingKey) }
-        else { await api.unscrobble(server, ratingKey: ratingKey) }
-        refreshHomeSoon()
+        markSeq += 1
+        let seq = markSeq
+        pendingMarks[ratingKey] = PendingMark(watched: watched, seq: seq)
+        let previous = markQueue
+        markQueue = Task { @MainActor in
+            await previous?.value
+            let ok = await (watched ? api.scrobble(server, ratingKey: ratingKey)
+                                    : api.unscrobble(server, ratingKey: ratingKey))
+            if ok {
+                // Keep showing the mark until the pages have Plex's new state, so nothing flickers back.
+                await reload()
+                refreshHomeSoon()
+                await homeRefresh?.value
+            }
+            if pendingMarks[ratingKey]?.seq == seq { pendingMarks[ratingKey] = nil }
+        }
     }
 
     private var homeRefresh: Task<Void, Never>?

@@ -114,7 +114,7 @@ struct ShowView: View {
 
     /// First in-progress or unwatched episode of the selected season.
     private var upNext: PlexItem? {
-        episodes.first(where: { $0.progress != nil }) ?? episodes.first(where: { !$0.watched })
+        episodes.first(where: { plex.progress($0) != nil }) ?? episodes.first(where: { !plex.isWatched($0) })
     }
 
     private func load() async {
@@ -159,10 +159,10 @@ struct EpisodeRow: View {
                     if busy { ProgressView().tint(.white) }
                 }
                 .overlay(alignment: .bottom) {
-                    if let p = item.progress { ProgressLine(value: p).padding(6) }
+                    if let p = plex.progress(item) { ProgressLine(value: p).padding(6) }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if item.watched { WatchedBadge().scaleEffect(0.8).padding(4) }
+                    if plex.isWatched(item) { WatchedBadge().scaleEffect(0.8).padding(4) }
                 }
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.episodeCode ?? "").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)

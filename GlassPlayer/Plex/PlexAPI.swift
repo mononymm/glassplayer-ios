@@ -262,9 +262,11 @@ final class PlexAPI {
         _ = try? await request(url, token: s.token, timeout: 10)
     }
 
-    func scrobble(_ s: PlexServer, ratingKey: String) async {
-        guard let url = URL(string: s.uri + "/:/scrobble?key=\(ratingKey)&identifier=com.plexapp.plugins.library") else { return }
-        _ = try? await request(url, token: s.token, timeout: 30)   // a whole show takes Plex a while
+    /// Returns whether Plex took it.
+    @discardableResult
+    func scrobble(_ s: PlexServer, ratingKey: String) async -> Bool {
+        guard let url = URL(string: s.uri + "/:/scrobble?key=\(ratingKey)&identifier=com.plexapp.plugins.library") else { return false }
+        return (try? await request(url, token: s.token, timeout: 30)) != nil   // a whole show takes Plex a while
     }
 
     /// Takes an item off Continue watching (Plex keeps its progress).
@@ -273,8 +275,10 @@ final class PlexAPI {
         _ = try? await request(url, method: "PUT", token: s.token, timeout: 10)
     }
 
-    func unscrobble(_ s: PlexServer, ratingKey: String) async {
-        guard let url = URL(string: s.uri + "/:/unscrobble?key=\(ratingKey)&identifier=com.plexapp.plugins.library") else { return }
-        _ = try? await request(url, token: s.token, timeout: 30)
+    /// Returns whether Plex took it.
+    @discardableResult
+    func unscrobble(_ s: PlexServer, ratingKey: String) async -> Bool {
+        guard let url = URL(string: s.uri + "/:/unscrobble?key=\(ratingKey)&identifier=com.plexapp.plugins.library") else { return false }
+        return (try? await request(url, token: s.token, timeout: 30)) != nil
     }
 }
