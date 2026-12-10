@@ -165,11 +165,18 @@ struct PlayerScreen: View {
         ZStack {
             // Soft scrims so white text reads over bright video.
             VStack {
-                LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 110)
+                LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0), .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 100)
                 Spacer()
-                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 190)
+                // a shadow that rises from the bottom edge (no panel), darkest at the very bottom
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black.opacity(0.18), location: 0.35),
+                    .init(color: .black.opacity(0.55), location: 0.7),
+                    .init(color: .black.opacity(0.88), location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 200)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -178,17 +185,17 @@ struct PlayerScreen: View {
                 HStack {
                     Button { close() } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 15, weight: .bold))
-                            .frame(width: 40, height: 40)
+                            .font(.system(size: 17, weight: .bold))
+                            .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
+                    .buttonStyle(.plain)
                     Spacer()
                 }
                 Spacer()
                 titleOverlay
-                    .padding(.horizontal, 6)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 8)
                 bottomBar
             }
             .padding(.horizontal, 18)
@@ -205,14 +212,15 @@ struct PlayerScreen: View {
     }
 
     private var centerButtons: some View {
-        GlassEffectContainer(spacing: 30) {
-            HStack(spacing: 30) {
+        Group {
+            HStack(spacing: 34) {
                 Button { player.chapter(-1); poke() } label: {
-                    Image(systemName: "backward.end.fill").font(.system(size: 17, weight: .semibold))
-                        .frame(width: 44, height: 44)
+                    Image(systemName: "backward.end.fill").font(.system(size: 20, weight: .semibold))
+                        .shadow(color: .black.opacity(0.75), radius: 4, y: 1)
+                        .frame(width: 52, height: 52)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
+                .buttonStyle(.plain)
                 .opacity(hasChapters ? 1 : 0.35)
                 .disabled(!hasChapters)
 
@@ -225,11 +233,12 @@ struct PlayerScreen: View {
                 .buttonStyle(.plain)
 
                 Button { player.chapter(1); poke() } label: {
-                    Image(systemName: "forward.end.fill").font(.system(size: 17, weight: .semibold))
-                        .frame(width: 44, height: 44)
+                    Image(systemName: "forward.end.fill").font(.system(size: 20, weight: .semibold))
+                        .shadow(color: .black.opacity(0.75), radius: 4, y: 1)
+                        .frame(width: 52, height: 52)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
+                .buttonStyle(.plain)
                 .opacity(hasChapters ? 1 : 0.35)
                 .disabled(!hasChapters)
             }
@@ -272,17 +281,7 @@ struct PlayerScreen: View {
 
     /// One thin, clear glass strip: time, seek bar, remaining, speed, audio, subtitles, playlist.
     private var bottomBar: some View {
-        HStack(spacing: 10) {
-            LivePosition(clock: player.clock) { pos in
-                (Text(formatTime(scrubbing ? scrubValue : pos))
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                 + Text(" / " + formatTime(player.duration))
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundColor(.white.opacity(0.6)))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-
+        VStack(spacing: 4) {
             LivePosition(clock: player.clock) { pos in SeekBar(
                 position: pos,
                 duration: player.duration,
@@ -293,8 +292,17 @@ struct PlayerScreen: View {
                 onCommit: { t in player.seek(to: t); poke() },
                 onScrubChange: { poke(autoHide: false) }
             ) }
-
-            Rectangle().fill(.white.opacity(0.25)).frame(width: 0.5, height: 20)
+            HStack(spacing: 6) {
+            LivePosition(clock: player.clock) { pos in
+                (Text(formatTime(scrubbing ? scrubValue : pos))
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                 + Text(" / " + formatTime(player.duration))
+                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.6)))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            Spacer()
 
             speedMenu
             audioMenu
@@ -308,11 +316,8 @@ struct PlayerScreen: View {
             .buttonStyle(.plain)
             .opacity(queue.isEmpty ? 0.35 : 1)
             .disabled(queue.isEmpty)
+            }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 8)
-        .frame(height: 46)
-        .glassEffect(.clear, in: .capsule)
     }
 
     /// "4:12 PM · ends 4:35 PM" (accounts for playback speed)
@@ -984,33 +989,12 @@ struct PlayGlyph: View {
     let loading: Bool
 
     private let red = Theme.accent
-    private let redLight = Color(red: 1, green: 0.70, blue: 0.69)
 
     var body: some View {
-        ZStack {
-            // red glow just outside the rim
-            Circle()
-                .stroke(red.opacity(0.55), lineWidth: 5)
-                .blur(radius: 5)
-            // shiny red rim: bright where the light catches it (top-left, bottom-right), softer between
-            Circle()
-                .strokeBorder(
-                    AngularGradient(stops: [
-                        .init(color: redLight, location: 0.00),
-                        .init(color: red.opacity(0.55), location: 0.18),
-                        .init(color: red.opacity(0.25), location: 0.38),
-                        .init(color: redLight.opacity(0.9), location: 0.50),
-                        .init(color: red.opacity(0.30), location: 0.68),
-                        .init(color: red.opacity(0.55), location: 0.85),
-                        .init(color: redLight, location: 1.00),
-                    ], center: .center, angle: .degrees(-135)),
-                    lineWidth: 2.2
-                )
-            symbol
-        }
-        .frame(width: 64, height: 64)
-        .glassEffect(.clear.interactive(), in: .circle)
-        .contentShape(Circle())
+        // low profile: just the icon (white, red outline, soft drop shadow), no circle behind it
+        symbol
+            .frame(width: 64, height: 64)
+            .contentShape(Rectangle())
     }
 
     @ViewBuilder private var symbol: some View {
@@ -1018,24 +1002,32 @@ struct PlayGlyph: View {
             ProgressView().tint(red)
         } else if ended {
             Image(systemName: "arrow.counterclockwise")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(red)
-                .shadow(color: red.opacity(0.6), radius: 4)
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(.white)
+                .shadow(color: red, radius: 0.8)
+                .shadow(color: .black.opacity(0.7), radius: 5, y: 2)
         } else {
             ZStack {
                 if paused {
-                    PlayOutline()
-                        .stroke(red, style: StrokeStyle(lineWidth: 2.6, lineJoin: .round))
-                        .frame(width: 20, height: 24)
-                        .offset(x: 2)                       // the triangle's weight sits left of its box
+                    ZStack {
+                        PlayOutline().stroke(red, style: StrokeStyle(lineWidth: 4, lineJoin: .round))
+                        PlayOutline().fill(.white)
+                    }
+                    .frame(width: 24, height: 28)
+                    .offset(x: 2.5)                         // the triangle's weight sits left of its box
                 } else {
                     HStack(spacing: 7) {
-                        RoundedRectangle(cornerRadius: 2).stroke(red, lineWidth: 2.4).frame(width: 6, height: 23)
-                        RoundedRectangle(cornerRadius: 2).stroke(red, lineWidth: 2.4).frame(width: 6, height: 23)
+                        ForEach(0..<2, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 2.5)
+                                .fill(.white)
+                                .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(red, lineWidth: 2))
+                                .frame(width: 9, height: 28)
+                        }
                     }
                 }
             }
-            .shadow(color: red.opacity(0.7), radius: 4)
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.7), radius: 6, y: 2)   // drop shadow
             .transition(.scale(scale: 0.7).combined(with: .opacity))
             .id(paused)
             .animation(.spring(duration: 0.28), value: paused)
