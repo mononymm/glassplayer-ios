@@ -355,7 +355,6 @@ struct PlayerScreen: View {
 
     private var audioMenu: some View {
         Menu {
-            if !player.pickReport.isEmpty { Text(player.pickReport) }
             Picker("Audio", selection: Binding(get: { player.aid ?? -1 }, set: { player.selectAudio($0 < 0 ? nil : $0); poke() })) {
                 ForEach(player.audioTracks) { t in Text(t.label).tag(t.id) }
             }
@@ -372,7 +371,6 @@ struct PlayerScreen: View {
 
     private var subtitleMenu: some View {
         Menu {
-            if !player.pickReport.isEmpty { Text(player.pickReport) }
             Picker("Subtitles", selection: Binding(get: { player.sid ?? -1 }, set: { player.selectSub($0 < 0 ? nil : $0); poke() })) {
                 Text("Off").tag(-1)
                 ForEach(player.subTracks) { t in Text(t.label).tag(t.id) }
@@ -585,9 +583,6 @@ struct PlayerScreen: View {
     private func trackPick(_ item: PlexItem?) -> MPVPlayer.TrackPick? {
         guard let part = item?.media.first?.parts.first else { return nil }
         var p = MPVPlayer.TrackPick()
-        let sa = part.streams.first(where: { $0.streamType == 2 && $0.selected })
-        let ss = part.streams.first(where: { $0.streamType == 3 && $0.selected })
-        p.note = "\(part.streams.count) streams, audio #\(sa?.index.map(String.init) ?? "–"), subs #\(ss.map { $0.index.map(String.init) ?? "file" } ?? "–")"
         p.audio = part.streams.first(where: { $0.streamType == 2 && $0.selected })?.index
         let subs = part.streams.filter { $0.streamType == 3 }
         if let s = subs.first(where: { $0.selected }) {
