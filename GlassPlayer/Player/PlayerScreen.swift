@@ -134,7 +134,7 @@ struct PlayerScreen: View {
             if paused { showControls(autoHide: false) } else { scheduleHide() }
             Task { await report(state: paused ? "paused" : "playing") }
         }
-        .onChange(of: player.position) { _, _ in updateUpNext() }
+        .onReceive(player.clock.$position) { _ in updateUpNext() }
         .onChange(of: player.ended) { _, ended in
             guard ended else { return }
             guard !upNextDismissed, upNextAuto, request.plexItem?.isEpisode == true else {
@@ -273,16 +273,18 @@ struct PlayerScreen: View {
     /// One thin, clear glass strip: time, seek bar, remaining, speed, audio, subtitles, playlist.
     private var bottomBar: some View {
         HStack(spacing: 10) {
-            (Text(formatTime(scrubbing ? scrubValue : player.position))
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-             + Text(" / " + formatTime(player.duration))
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundColor(.white.opacity(0.6)))
-                .lineLimit(1)
-                .fixedSize()
+            LivePosition(clock: player.clock) { pos in
+                (Text(formatTime(scrubbing ? scrubValue : pos))
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                 + Text(" / " + formatTime(player.duration))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.6)))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
 
-            SeekBar(
-                position: player.position,
+            LivePosition(clock: player.clock) { pos in SeekBar(
+                position: pos,
                 duration: player.duration,
                 chapters: player.chapterTimes,
                 watchedAt: request.plexItem != nil ? watchedAt : nil,
@@ -290,7 +292,7 @@ struct PlayerScreen: View {
                 scrubValue: $scrubValue,
                 onCommit: { t in player.seek(to: t); poke() },
                 onScrubChange: { poke(autoHide: false) }
-            )
+            ) }
 
             Rectangle().fill(.white.opacity(0.25)).frame(width: 0.5, height: 20)
 

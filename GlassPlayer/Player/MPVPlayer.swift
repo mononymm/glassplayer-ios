@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UIKit
 import AVFoundation
 import MediaPlayer
@@ -84,8 +85,24 @@ struct MPVTrack: Identifiable, Hashable {
 }
 
 /// Owns one libmpv instance. All UI-facing state is published on the main thread.
-final class MPVPlayer: ObservableObject {
+/// The playback position on its own, so only the views that show it redraw as it changes.
+final class PlaybackClock: ObservableObject {
     @Published var position: Double = 0
+}
+
+/// Gives `content` the current position and redraws only itself as it changes.
+struct LivePosition<Content: View>: View {
+    @ObservedObject var clock: PlaybackClock
+    @ViewBuilder let content: (Double) -> Content
+    var body: some View { content(clock.position) }
+}
+
+final class MPVPlayer: ObservableObject {
+    /// Changes many times a second, so it is not @Published: that redrew the whole player screen on
+    /// every frame, and a menu that was open (subtitles, audio…) lost taps while the video played.
+    /// Views that show the time watch `clock` instead.
+    var position: Double = 0 { didSet { clock.position = position } }
+    let clock = PlaybackClock()
     @Published var duration: Double = 0
     @Published var paused = false
     @Published var buffering = true
