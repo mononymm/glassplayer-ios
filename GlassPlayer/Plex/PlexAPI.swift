@@ -264,7 +264,7 @@ final class PlexAPI {
 
     func scrobble(_ s: PlexServer, ratingKey: String) async {
         guard let url = URL(string: s.uri + "/:/scrobble?key=\(ratingKey)&identifier=com.plexapp.plugins.library") else { return }
-        _ = try? await request(url, token: s.token, timeout: 10)
+        _ = try? await request(url, token: s.token, timeout: 30)   // a whole show takes Plex a while
     }
 
     /// Takes an item off Continue watching (Plex keeps its progress).
@@ -275,6 +275,6 @@ final class PlexAPI {
 
     func unscrobble(_ s: PlexServer, ratingKey: String) async {
         guard let url = URL(string: s.uri + "/:/unscrobble?key=\(ratingKey)&identifier=com.plexapp.plugins.library") else { return }
-        _ = try? await request(url, token: s.token, timeout: 10)
+        _ = try? await request(url, token: s.token, timeout: 30)
     }
 }

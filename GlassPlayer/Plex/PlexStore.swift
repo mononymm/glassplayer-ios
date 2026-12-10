@@ -281,18 +281,35 @@ final class PlexStore: ObservableObject {
     }
 
     /// Marks a whole show or season (or any item) by its rating key.
+    /// Plex marks every episode under a show or season with this one call. Home refreshes in the
+    /// background afterwards, so the page that asked can redraw as soon as Plex has answered.
     func setWatched(ratingKey: String, _ watched: Bool) async {
         guard let server else { return }
         if watched { await api.scrobble(server, ratingKey: ratingKey) }
         else { await api.unscrobble(server, ratingKey: ratingKey) }
-        await refreshHome()
+        refreshHomeSoon()
+    }
+
+    private var homeRefresh: Task<Void, Never>?
+    private var homeRefreshAgain = false
+
+    /// One Home refresh at a time; asks made while one runs fold into a single follow-up.
+    func refreshHomeSoon() {
+        if homeRefresh != nil { homeRefreshAgain = true; return }
+        homeRefresh = Task { @MainActor in
+            repeat {
+                homeRefreshAgain = false
+                await refreshHome()
+            } while homeRefreshAgain
+            homeRefresh = nil
+        }
     }
 
     func removeFromContinueWatching(_ item: PlexItem) async {
         guard let server else { return }
         continueWatching.removeAll { $0.ratingKey == item.ratingKey }
         await api.removeFromContinueWatching(server, ratingKey: item.ratingKey)
-        await refreshHome()
+        refreshHomeSoon()
     }
 
     /// Moves a library one place up or down in the user's order.
