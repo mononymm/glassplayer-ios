@@ -207,6 +207,9 @@ final class MPVPlayer: ObservableObject {
         set("sub-border-size", "2.5")
         set("sub-shadow-offset", "1")
         set("audio-channels", "auto-safe")
+        // Without this mpv's iOS audio mixes with other apps: iOS then never makes Glass the "now
+        // playing" app, so the headphone buttons went to (and started) the last music app, over the show.
+        set("audio-exclusive", "yes")
         set("user-agent", "Glass/0.1 (iOS)")
         if hdr { set("target-colorspace-hint", "yes") }
         #if DEBUG
@@ -263,6 +266,9 @@ final class MPVPlayer: ObservableObject {
         var sub: Sub = .leave
     }
     private var pick: TrackPick?
+    /// Set by load(): un-pause once the new file has opened (see MPV_EVENT_FILE_LOADED).
+    private let playOnLoad = NSLock()
+    private var playOnLoadFlag = false
 
     func load(_ url: URL, start: Double = 0, pick: TrackPick? = nil) {
         self.pick = pick
@@ -281,7 +287,10 @@ final class MPVPlayer: ObservableObject {
             self.position = start
         }
         set("start", start > 1 ? String(format: "%.3f", start) : "none")
-        // keep-open pauses at the end of a file; a newly loaded file should always play.
+        // keep-open pauses at the end of a file; a newly loaded file should always play. Un-pausing
+        // here isn't enough: the finished file can reach its end again and re-pause before the new one
+        // opens, so the pause is lifted again once it has opened.
+        playOnLoad.lock(); playOnLoadFlag = true; playOnLoad.unlock()
         setProperty("pause", "no")
         let target = url.isFileURL ? url.path : url.absoluteString
         command(["loadfile", target, "replace"])
@@ -505,6 +514,11 @@ final class MPVPlayer: ObservableObject {
             let prop = raw.assumingMemoryBound(to: mpv_event_property.self).pointee
             handleProperty(id: event.reply_userdata, prop: prop)
         case MPV_EVENT_FILE_LOADED:
+            playOnLoad.lock()
+            let play = playOnLoadFlag
+            playOnLoadFlag = false
+            playOnLoad.unlock()
+            if play { setProperty("pause", "no") }
             let info = buildMediaInfo()
             DispatchQueue.main.async {
                 self.loaded = true
