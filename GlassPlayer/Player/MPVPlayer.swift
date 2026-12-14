@@ -126,6 +126,15 @@ final class MPVPlayer: ObservableObject {
 
     // Observed property ids
     private var interruptObserver: NSObjectProtocol?
+    private var keeperObservers: [NSObjectProtocol] = []
+
+    /// mpv switches the app's audio off whenever it closes its audio output (a new episode, another
+    /// audio track, after an interruption) and tells other apps they may resume. Music then started,
+    /// took the audio (pausing the next episode) and the headphone buttons with it. A silent engine runs
+    /// while the player is open: iOS won't switch off audio that's still running, so it stays ours.
+    private let keeper = AVAudioEngine()
+    private var keeperReady = false
+    private var keeperWanted = false   // between start() and stop()
 
     // Now playing: headphone buttons, Lock Screen and Control Center.
     private var remoteTargets: [(MPRemoteCommand, Any)] = []
@@ -154,7 +163,24 @@ final class MPVPlayer: ObservableObject {
         interruptObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] note in self?.audioInterrupted(note) }
+        UIApplication.shared.beginReceivingRemoteControlEvents()
         enableRemoteCommands()
+        keeperWanted = true
+        startKeeper()
+        let nc = NotificationCenter.default
+        keeperObservers = [
+            // a route change (headphones in or out) stops the engine
+            nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: keeper, queue: .main) { [weak self] _ in
+                self?.startKeeper()
+            },
+            // paused in the background: let the app sleep; it starts again on play or on return
+            nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                if self?.paused == true { self?.keeper.stop() }
+            },
+            nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.startKeeper()
+            },
+        ]
 
         guard let handle = mpv_create() else {
             errorText = "Couldn't start the player."
@@ -215,7 +241,12 @@ final class MPVPlayer: ObservableObject {
         guard let handle = mpv else { return }
         mpv = nil
         if let o = interruptObserver { NotificationCenter.default.removeObserver(o); interruptObserver = nil }
+        for o in keeperObservers { NotificationCenter.default.removeObserver(o) }
+        keeperObservers = []
+        keeperWanted = false
+        keeper.stop()     // before letting the audio go, so Music can pick up again once we're done
         disableRemoteCommands()
+        UIApplication.shared.endReceivingRemoteControlEvents()
         mpv_set_wakeup_callback(handle, nil, nil)
         queue.async {
             mpv_terminate_destroy(handle)
@@ -259,7 +290,7 @@ final class MPVPlayer: ObservableObject {
     func togglePause() { setPaused(!paused) }
     func setPaused(_ p: Bool) {
         // After an interruption iOS may not say it's over, so take the audio back on resume.
-        if !p { try? AVAudioSession.sharedInstance().setActive(true) }
+        if !p { try? AVAudioSession.sharedInstance().setActive(true); startKeeper() }
         setProperty("pause", p ? "yes" : "no")
     }
 
@@ -327,13 +358,37 @@ final class MPVPlayer: ObservableObject {
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
+            // iOS also sends a stale "began" when the app returns from being suspended: not a real one
+            if let r = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt,
+               r == AVAudioSession.InterruptionReason.appWasSuspended.rawValue { return }
             setPaused(true)
         case .ended:
             try? AVAudioSession.sharedInstance().setActive(true)
+            startKeeper()      // first, so mpv reopening its output can't switch the audio off
             command(["ao-reload"])
         @unknown default:
             break
         }
+    }
+
+    /// Starts the silent engine (see `keeper`). Cheap: it renders zeros at volume 0.
+    private func startKeeper() {
+        guard keeperWanted else { return }
+        if !keeperReady {
+            guard let fmt = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2) else { return }
+            let silence = AVAudioSourceNode(format: fmt) { silent, _, _, buffers -> OSStatus in
+                silent.pointee = true
+                for b in UnsafeMutableAudioBufferListPointer(buffers) {
+                    if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) }
+                }
+                return noErr
+            }
+            keeper.attach(silence)
+            keeper.connect(silence, to: keeper.mainMixerNode, format: fmt)
+            keeper.mainMixerNode.outputVolume = 0
+            keeperReady = true
+        }
+        if !keeper.isRunning { try? keeper.start() }
     }
 
     func seek(to seconds: Double) {
@@ -471,7 +526,11 @@ final class MPVPlayer: ObservableObject {
             }
         case MPV_EVENT_VIDEO_RECONFIG, MPV_EVENT_AUDIO_RECONFIG:
             let info = buildMediaInfo()
-            DispatchQueue.main.async { self.mediaInfo = info }
+            let audio = event.event_id == MPV_EVENT_AUDIO_RECONFIG
+            DispatchQueue.main.async {
+                self.mediaInfo = info
+                if audio { self.updateNowPlaying() }   // keep the Lock Screen and headphone buttons ours
+            }
         case MPV_EVENT_LOG_MESSAGE:
             if let raw = event.data {
                 let m = raw.assumingMemoryBound(to: mpv_event_log_message.self).pointee
